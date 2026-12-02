@@ -1,3 +1,3 @@
-module example.com/log-inspector
+module github.com/Dimassta/log-inspector
 
 go 1.26
