@@ -136,8 +136,9 @@ func Analyze(ctx context.Context, r io.Reader, opts Options) (*Report, error) {
 	}
 
 	scanner := bufio.NewScanner(r)
-	// Буфер растёт по мере необходимости, но не больше maxLine (+1 на '\n').
-	scanner.Buffer(make([]byte, 0, min(maxLine+1, 64*1024)), maxLine+1)
+	// Буфер под одну строку (+1 байт на перевод строки).
+	// Если строка длиннее, scanner.Scan остановится с ошибкой bufio.ErrTooLong.
+	scanner.Buffer(make([]byte, maxLine+1), maxLine+1)
 
 	agg := newAggregator()
 	lineNo := 0
@@ -281,54 +282,74 @@ func lessRoute(a, b routeKey) bool {
 	return a.Path < b.Path
 }
 
+// average — средняя длительность запроса к маршруту.
+func average(r *routeAgg) float64 {
+	return r.sumTime / float64(r.requests)
+}
+
 func (a *aggregator) report() *Report {
 	rep := &Report{
 		TotalRequests: a.total,
 		ServerErrors:  a.serverErrors,
 		// Пустые, но не nil срезы: в JSON будет [], а не null.
-		TopRoutes:  make([]RouteCount, 0, min(len(a.routes), TopN)),
-		SlowRoutes: make([]RouteTiming, 0, min(len(a.routes), TopN)),
-		TopIPs:     make([]IPCount, 0, min(len(a.ips), TopN)),
-		ByMinute:   make([]MinuteStat, 0, len(a.minutes)),
+		TopRoutes:  []RouteCount{},
+		SlowRoutes: []RouteTiming{},
+		TopIPs:     []IPCount{},
+		ByMinute:   []MinuteStat{},
 	}
 	if a.total > 0 {
 		rep.ServerErrorPercent = float64(a.serverErrors) * 100 / float64(a.total)
 	}
 
-	keys := make([]routeKey, 0, len(a.routes))
+	// Собираем ключи map в срез: map в Go не упорядочена, срез можно отсортировать.
+	var keys []routeKey
 	for k := range a.routes {
 		keys = append(keys, k)
 	}
 
-	// Топ по числу запросов.
+	// 1. Топ маршрутов по числу запросов.
 	sort.Slice(keys, func(i, j int) bool {
-		ri, rj := a.routes[keys[i]], a.routes[keys[j]]
+		ri := a.routes[keys[i]]
+		rj := a.routes[keys[j]]
 		if ri.requests != rj.requests {
-			return ri.requests > rj.requests
+			return ri.requests > rj.requests // по убыванию
 		}
 		return lessRoute(keys[i], keys[j])
 	})
-	for _, k := range keys[:min(len(keys), TopN)] {
-		rep.TopRoutes = append(rep.TopRoutes, RouteCount{Method: k.Method, Path: k.Path, Requests: a.routes[k].requests})
+	for i, k := range keys {
+		if i == TopN {
+			break
+		}
+		rep.TopRoutes = append(rep.TopRoutes, RouteCount{
+			Method:   k.Method,
+			Path:     k.Path,
+			Requests: a.routes[k].requests,
+		})
 	}
 
-	// Топ по средней длительности.
-	avg := func(k routeKey) float64 { r := a.routes[k]; return r.sumTime / float64(r.requests) }
+	// 2. Топ маршрутов по средней длительности.
 	sort.Slice(keys, func(i, j int) bool {
-		ai, aj := avg(keys[i]), avg(keys[j])
+		ai := average(a.routes[keys[i]])
+		aj := average(a.routes[keys[j]])
 		if ai != aj {
 			return ai > aj
 		}
 		return lessRoute(keys[i], keys[j])
 	})
-	for _, k := range keys[:min(len(keys), TopN)] {
+	for i, k := range keys {
+		if i == TopN {
+			break
+		}
 		rep.SlowRoutes = append(rep.SlowRoutes, RouteTiming{
-			Method: k.Method, Path: k.Path, Requests: a.routes[k].requests, AvgRequestTime: avg(k),
+			Method:         k.Method,
+			Path:           k.Path,
+			Requests:       a.routes[k].requests,
+			AvgRequestTime: average(a.routes[k]),
 		})
 	}
 
-	// Топ IP.
-	ips := make([]string, 0, len(a.ips))
+	// 3. Топ IP по числу запросов.
+	var ips []string
 	for ip := range a.ips {
 		ips = append(ips, ip)
 	}
@@ -338,22 +359,25 @@ func (a *aggregator) report() *Report {
 		}
 		return ips[i] < ips[j]
 	})
-	for _, ip := range ips[:min(len(ips), TopN)] {
+	for i, ip := range ips {
+		if i == TopN {
+			break
+		}
 		rep.TopIPs = append(rep.TopIPs, IPCount{IP: ip, Requests: a.ips[ip]})
 	}
 
-	// Минуты по возрастанию.
-	minutes := make([]int64, 0, len(a.minutes))
+	// 4. Минуты по возрастанию.
+	var minutes []int64
 	for m := range a.minutes {
 		minutes = append(minutes, m)
 	}
 	sort.Slice(minutes, func(i, j int) bool { return minutes[i] < minutes[j] })
 	for _, m := range minutes {
-		s := a.minutes[m]
+		stat := a.minutes[m]
 		rep.ByMinute = append(rep.ByMinute, MinuteStat{
 			Time:         time.Unix(m, 0).UTC().Format(time.RFC3339),
-			Requests:     s.requests,
-			ServerErrors: s.serverErrors,
+			Requests:     stat.requests,
+			ServerErrors: stat.serverErrors,
 		})
 	}
 	return rep

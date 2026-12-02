@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -183,7 +184,7 @@ func assertReportsEqual(t *testing.T, got, want *Report) {
 		t.Fatalf("counters: got %d/%d/%v, want %d/%d/%v", got.TotalRequests, got.ServerErrors, got.ServerErrorPercent,
 			want.TotalRequests, want.ServerErrors, want.ServerErrorPercent)
 	}
-	if fmt.Sprint(got.TopRoutes) != fmt.Sprint(want.TopRoutes) {
+	if !reflect.DeepEqual(got.TopRoutes, want.TopRoutes) {
 		t.Fatalf("top_routes:\n got  %+v\n want %+v", got.TopRoutes, want.TopRoutes)
 	}
 	if len(got.SlowRoutes) != len(want.SlowRoutes) {
@@ -195,10 +196,10 @@ func assertReportsEqual(t *testing.T, got, want *Report) {
 			t.Fatalf("slow_routes[%d]: got %+v want %+v", i, g, w)
 		}
 	}
-	if fmt.Sprint(got.TopIPs) != fmt.Sprint(want.TopIPs) {
+	if !reflect.DeepEqual(got.TopIPs, want.TopIPs) {
 		t.Fatalf("top_ips:\n got  %+v\n want %+v", got.TopIPs, want.TopIPs)
 	}
-	if fmt.Sprint(got.ByMinute) != fmt.Sprint(want.ByMinute) {
+	if !reflect.DeepEqual(got.ByMinute, want.ByMinute) {
 		t.Fatalf("by_minute:\n got  %+v\n want %+v", got.ByMinute, want.ByMinute)
 	}
 }
