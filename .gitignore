@@ -7,3 +7,4 @@ env/*.local
 *.prof
 *.test
 /vendor/
+__pycache__/
