@@ -1,0 +1,12 @@
+log_format access_json escape=json '{"time":"$time_iso8601","ip":"$remote_addr","method":"$request_method","path":"$uri","status":$status,"request_time":$request_time}';
+server {
+ listen 80;
+ access_log /dev/stdout access_json;
+ client_max_body_size ${MAX_UPLOAD_BYTES};
+ location / {
+  resolver 127.0.0.11 valid=2s;
+  set $backend app:8080;
+  proxy_pass http://$backend;
+  proxy_set_header Host $host;
+ }
+}

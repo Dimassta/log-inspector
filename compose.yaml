@@ -1,0 +1,64 @@
+name: inspector-${APP_ENV:?select env}
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: inspector
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?create .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inspector -h 127.0.0.1"]
+      interval: 2s
+      retries: 30
+  migrate:
+    image: migrate/migrate:v4.18.3
+    volumes: [./migrations:/migrations:ro]
+    depends_on:
+      db: {condition: service_healthy}
+    entrypoint: ["migrate","-path","/migrations","-database","postgres://inspector:${DB_PASSWORD}@db:5432/inspector?sslmode=disable"]
+    command: ["up"]
+  pool:
+    image: edoburu/pgbouncer:latest
+    entrypoint: ["sh","/pool.sh"]
+    volumes: [./deploy/pool.sh:/pool.sh:ro]
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD}
+      POOL_SIZE: ${POOL_SIZE}
+    depends_on:
+      db: {condition: service_healthy}
+  app:
+    build: .
+    image: log-inspector:local
+    pull_policy: never
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      pool: {condition: service_started}
+    environment:
+      DATABASE_URL: postgres://inspector:${DB_PASSWORD}@pool:6432/inspector?sslmode=disable
+      APP_ENV: ${APP_ENV}
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS}
+      DB_MAX_IDLE_CONNS: 1
+      LOG_LEVEL: ${LOG_LEVEL}
+      WORKERS: ${WORKERS}
+      JOB_DELAY: ${JOB_DELAY:-0s}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-104857600}
+      MAX_LINE_BYTES: ${MAX_LINE_BYTES:-65536}
+      UPLOAD_DIR: /uploads
+      DIAG_ADDR: ":6060"
+    volumes: [uploads:/uploads]
+    ports: ["127.0.0.1:${DIAG_PORT}:6060"]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:8080/health"]
+      interval: 3s
+      retries: 20
+  nginx:
+    image: nginx:1.29-alpine
+    environment:
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-104857600}
+    ports: ["127.0.0.1:${PORT}:80"]
+    volumes: [./deploy/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro]
+    depends_on:
+      app: {condition: service_healthy}
+volumes:
+  pgdata:
+  uploads:
